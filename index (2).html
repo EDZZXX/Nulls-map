@@ -1,0 +1,98 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Map Hub (unofficial)</title>
+<style>
+:root{color-scheme:light dark}
+body{font-family:system-ui,sans-serif;max-width:480px;margin:auto;padding:12px}
+input,button,a.b{font:inherit;padding:9px;border-radius:8px;border:1px solid #8888;color:inherit;text-decoration:none}
+input{width:100%;box-sizing:border-box;margin:4px 0}
+li{list-style:none;margin:12px 0}ul{padding:0}
+#tabs{display:flex;gap:6px;margin-top:12px}#tabs button{flex:1}
+#tabs button[aria-pressed=true]{background:#f5a623;color:#000;font-weight:bold}
+</style>
+</head>
+<body>
+<h1>Map Hub</h1>
+<p>Unofficial fan site.</p>
+<form id="login">
+<input id="email" type="email" placeholder="Email" required>
+<input id="pass" type="password" placeholder="Password (6+ characters)" minlength="6" required>
+<button value="in">Log in</button> <button value="up">Sign up</button>
+</form>
+<button id="auth" hidden>Sign out</button>
+<form id="form" hidden>
+<input id="name" placeholder="Map name" maxlength="40" required>
+<input id="url" placeholder="Paste your map link" maxlength="300" required>
+<button>Publish</button>
+</form>
+<p id="msg" role="status"></p>
+<div id="tabs"><button id="tabAll" aria-pressed="true">Public maps</button><button id="tabSaved" aria-pressed="false">Saved maps</button></div>
+<h2 id="title">Public maps</h2>
+<p id="empty"></p>
+<ul id="list"></ul>
+<script type="module">
+import {initializeApp} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
+import {getAuth,signInWithEmailAndPassword,createUserWithEmailAndPassword,signOut,onAuthStateChanged} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
+import {getFirestore,collection,doc,addDoc,setDoc,deleteDoc,onSnapshot,query,orderBy,serverTimestamp} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+
+// PASTE YOUR FIREBASE CONFIG HERE
+const config={apiKey:"AIzaSyAUCPizBBuVrRpH9jQR2GjGM3OmrUKhm5Y",authDomain:"nulls-brawl-map.firebaseapp.com",projectId:"nulls-brawl-map",appId:"1:636449940761:web:48a830af3a0f1cdea25188"};
+
+const $=id=>document.getElementById(id);
+const PREFIX="https://link.nulls.gg/nulls-brawl/createAndJoinRoom/";
+if(!config.apiKey){$("msg").textContent="Not set up yet: add your Firebase config. Sign in will not work.";$("login").onsubmit=e=>e.preventDefault();throw new Error("no config")}
+const app=initializeApp(config),auth=getAuth(app),db=getFirestore(app);
+let user=null,maps=[],saved=new Set(),only=false,stop=null;
+
+function button(text,fn){const b=document.createElement("button");b.textContent=text;b.onclick=()=>Promise.resolve(fn()).catch(e=>$("msg").textContent=e.message);return b}
+function render(){
+  $("list").textContent="";
+  for(const m of maps){
+    if(!m.url?.startsWith(PREFIX)||(only&&!saved.has(m.id)))continue;
+    const li=document.createElement("li"),t=document.createElement("b"),a=document.createElement("a");
+    t.textContent=m.name;a.textContent="Open room";a.href=m.url;a.className="b";
+    li.append(t,document.createElement("br"),a," ");
+    if(user){
+      const ref=doc(db,"users",user.uid,"saved",m.id);
+      li.append(button(saved.has(m.id)?"Unsave":"Save",()=>saved.has(m.id)?deleteDoc(ref):setDoc(ref,{on:true})));
+      if(m.uid===user.uid){let sure=false;const del=button("Delete",()=>{if(!sure){sure=true;del.textContent="Tap again to delete";return}return deleteDoc(doc(db,"maps",m.id))});li.append(" ",del)}
+    }
+    $("list").append(li);
+  }
+  $("empty").textContent=$("list").children.length?"":only?(user?"No saved maps yet. Tap Save on a public map.":"Log in to see your saved maps."):"No maps yet.";
+}
+onSnapshot(query(collection(db,"maps"),orderBy("at","desc")),s=>{maps=s.docs.map(d=>({id:d.id,...d.data()}));render()},e=>$("msg").textContent=e.message);
+onAuthStateChanged(auth,u=>{
+  user=u;saved=new Set();stop?.();stop=null;
+  $("form").hidden=!u||only;
+  $("auth").hidden=!u;$("login").hidden=!!u;
+  if(u)stop=onSnapshot(collection(db,"users",u.uid,"saved"),s=>{saved=new Set(s.docs.map(d=>d.id));render()});
+  render();
+});
+$("auth").onclick=()=>signOut(auth).catch(e=>$("msg").textContent=e.message);
+$("login").onsubmit=async e=>{
+  e.preventDefault();
+  const go=e.submitter?.value==="up"?createUserWithEmailAndPassword:signInWithEmailAndPassword;
+  try{await go(auth,$("email").value,$("pass").value);e.target.reset();$("msg").textContent=""}catch(err){$("msg").textContent=err.message}
+};
+function show(savedTab){
+  only=savedTab;
+  $("tabAll").setAttribute("aria-pressed",!only);$("tabSaved").setAttribute("aria-pressed",only);
+  $("title").textContent=only?"Saved maps":"Public maps";
+  $("form").hidden=!user||only;
+  render();
+}
+$("tabAll").onclick=()=>show(false);
+$("tabSaved").onclick=()=>show(true);
+$("form").onsubmit=async e=>{
+  e.preventDefault();
+  const name=$("name").value.trim(),url=$("url").value.trim();
+  if(!name||!url.startsWith(PREFIX+"")||!url.includes("roomname=map:")){$("msg").textContent="That isn't a Null's Brawl map link.";return}
+  try{await addDoc(collection(db,"maps"),{name,url,uid:user.uid,at:serverTimestamp()});e.target.reset();$("msg").textContent="Published."}catch(err){$("msg").textContent=err.message}
+};
+</script>
+</body>
+</html>
